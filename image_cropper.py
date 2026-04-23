@@ -1,8 +1,8 @@
 """
 image_cropper.py  –  Multi-region image cropper  (PyQt6 + Pillow)
-──────────────────────────────────────────────────────────────────
+─────────────────────────────────────────────────────────────────
 Install:
-    pip install PyQt6 Pillow
+    pip install PyQt6 Pillow easyocr opencv-python
 
 Run:
     python image_cropper.py
@@ -24,17 +24,34 @@ Pasted images go to ~/clipboard_crop_1.png, …
 import os
 import sys
 
+import cv2
+import easyocr
+import numpy as np
 from PIL import Image
 
 from PyQt6.QtCore import Qt, QPoint, QRect
 from PyQt6.QtGui import (
-    QColor, QDragEnterEvent, QDropEvent, QImage,
-    QKeySequence, QPainter, QPen, QPixmap, QShortcut,
+    QColor,
+    QDragEnterEvent,
+    QDropEvent,
+    QImage,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+    QShortcut,
 )
 from PyQt6.QtWidgets import (
-    QApplication, QFileDialog, QHBoxLayout, QLabel,
-    QMainWindow, QPushButton, QSizePolicy, QStatusBar,
-    QVBoxLayout, QWidget,
+    QApplication,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QSizePolicy,
+    QStatusBar,
+    QVBoxLayout,
+    QWidget,
 )
 
 CANVAS_W = 840
@@ -58,7 +75,7 @@ def qimage_to_pil(qimg: QImage) -> Image.Image:
     """Convert a QImage to a PIL Image via raw bytes."""
     qimg = qimg.convertToFormat(QImage.Format.Format_RGBA8888)
     w, h = qimg.width(), qimg.height()
-    ptr  = qimg.bits()
+    ptr = qimg.bits()
     ptr.setsize(h * w * 4)
     return Image.frombytes("RGBA", (w, h), bytes(ptr))
 
@@ -70,20 +87,20 @@ class ImageCanvas(QWidget):
     def __init__(self, status_cb, count_cb, parent=None):
         super().__init__(parent)
         self.status_cb = status_cb
-        self.count_cb  = count_cb
+        self.count_cb = count_cb
 
         self.setFixedSize(CANVAS_W, CANVAS_H)
         self.setAcceptDrops(True)
 
-        self.orig_img    = None   # PIL Image (original resolution)
-        self.src_path    = None
-        self.display_pix = None   # QPixmap fitted to canvas
-        self.img_scale   = 1.0
-        self.img_off     = (0.0, 0.0)
+        self.orig_img = None  # PIL Image (original resolution)
+        self.src_path = None
+        self.display_pix = None  # QPixmap fitted to canvas
+        self.img_scale = 1.0
+        self.img_off = (0.0, 0.0)
 
-        self.rects      = []      # confirmed [(x1,y1,x2,y2)] in image coords
+        self.rects = []  # confirmed [(x1,y1,x2,y2)] in image coords
         self.live_start = None
-        self.live_end   = None
+        self.live_end = None
 
     # ── coordinate helpers ─────────────────────────────────────────────────
     def _c2i(self, cx, cy):
@@ -104,19 +121,19 @@ class ImageCanvas(QWidget):
 
     # ── load ───────────────────────────────────────────────────────────────
     def load_image(self, img: Image.Image, path=None):
-        self.orig_img   = img
-        self.src_path   = path
+        self.orig_img = img
+        self.src_path = path
         self.rects.clear()
         self.live_start = self.live_end = None
 
         iw, ih = img.size
-        s      = min(CANVAS_W / iw, CANVAS_H / ih, 1.0)
+        s = min(CANVAS_W / iw, CANVAS_H / ih, 1.0)
         dw, dh = int(iw * s), int(ih * s)
-        ox     = (CANVAS_W - dw) / 2.0
-        oy     = (CANVAS_H - dh) / 2.0
+        ox = (CANVAS_W - dw) / 2.0
+        oy = (CANVAS_H - dh) / 2.0
 
-        self.img_scale   = s
-        self.img_off     = (ox, oy)
+        self.img_scale = s
+        self.img_off = (ox, oy)
         self.display_pix = pil_to_qpixmap(img, dw, dh)
 
         self.update()
@@ -134,7 +151,8 @@ class ImageCanvas(QWidget):
         if self.display_pix is None:
             painter.setPen(QColor("#475569"))
             painter.drawText(
-                self.rect(), Qt.AlignmentFlag.AlignCenter,
+                self.rect(),
+                Qt.AlignmentFlag.AlignCenter,
                 "📂  Open a file   •   Ctrl+V to paste   •   drag && drop here",
             )
             return
@@ -147,16 +165,16 @@ class ImageCanvas(QWidget):
 
         if self.live_start and self.live_end:
             ix1, iy1 = self._clamp(*self._c2i(self.live_start.x(), self.live_start.y()))
-            ix2, iy2 = self._clamp(*self._c2i(self.live_end.x(),   self.live_end.y()))
+            ix2, iy2 = self._clamp(*self._c2i(self.live_end.x(), self.live_end.y()))
             self._paint_rect(painter, (ix1, iy1, ix2, iy2), "#fbbf24", "#3d2e00")
 
     def _paint_rect(self, painter, r, stroke_hex, fill_hex, alpha=110):
         x1, y1 = self._i2c(min(r[0], r[2]), min(r[1], r[3]))
         x2, y2 = self._i2c(max(r[0], r[2]), max(r[1], r[3]))
-        w, h   = x2 - x1, y2 - y1
+        w, h = x2 - x1, y2 - y1
         if w < 1 or h < 1:
             return
-        qr   = QRect(int(x1), int(y1), int(w), int(h))
+        qr = QRect(int(x1), int(y1), int(w), int(h))
         fill = QColor(fill_hex)
         fill.setAlpha(alpha)
         painter.fillRect(qr, fill)
@@ -168,7 +186,7 @@ class ImageCanvas(QWidget):
         if event.button() == Qt.MouseButton.LeftButton and self.orig_img:
             pt = event.position().toPoint()
             self.live_start = pt
-            self.live_end   = pt
+            self.live_end = pt
 
     def mouseMoveEvent(self, event):
         if self.live_start and self.orig_img:
@@ -178,7 +196,7 @@ class ImageCanvas(QWidget):
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self.live_start:
             ix1, iy1 = self._clamp(*self._c2i(self.live_start.x(), self.live_start.y()))
-            ix2, iy2 = self._clamp(*self._c2i(self.live_end.x(),   self.live_end.y()))
+            ix2, iy2 = self._clamp(*self._c2i(self.live_end.x(), self.live_end.y()))
             if abs(ix2 - ix1) > 4 and abs(iy2 - iy1) > 4:
                 self.rects.append((ix1, iy1, ix2, iy2))
                 n = len(self.rects)
@@ -227,20 +245,20 @@ class ImageCanvas(QWidget):
             self.status_cb("⚠  Load an image and draw at least one rectangle first")
             return
 
-        img  = self.orig_img
+        img = self.orig_img
         path = self.src_path
         if path:
-            base    = os.path.splitext(path)[0]
+            base = os.path.splitext(path)[0]
             out_dir = os.path.dirname(os.path.abspath(path))
         else:
             out_dir = os.path.join(os.path.expanduser("~"), "Pictures")
             os.makedirs(out_dir, exist_ok=True)
-            base    = os.path.join(out_dir, "clipboard_crop")
+            base = os.path.join(out_dir, "clipboard_crop")
 
         iw, ih = img.size
         for i, r in enumerate(self.rects, start=1):
-            x1 = int(max(0,  min(r[0], r[2])))
-            y1 = int(max(0,  min(r[1], r[3])))
+            x1 = int(max(0, min(r[0], r[2])))
+            y1 = int(max(0, min(r[1], r[3])))
             x2 = int(min(iw, max(r[0], r[2])))
             y2 = int(min(ih, max(r[1], r[3])))
             img.crop((x1, y1, x2, y2)).save(f"{base}_crop_{i}.png")
@@ -252,10 +270,64 @@ class ImageCanvas(QWidget):
         self.update()
         self.status_cb(f"✓  Saved {n} crop{'s' if n > 1 else ''}  →  {out_dir}")
 
+    def auto_detect(self):
+        if not self.orig_img:
+            self.status_cb("⚠  Load an image first")
+            return
+
+        self.status_cb("🔍  Detecting regions...")
+        self.update()
+
+        img = self.orig_img.convert("RGB")
+        img_np = np.array(img)
+        ih, iw = img_np.shape[:2]
+
+        detected = []
+        min_area = 2500
+
+        reader = easyocr.Reader(["en"], gpu=False)
+
+        ocr_results = reader.readtext(img_np)
+        for bbox, text, conf in ocr_results:
+            if conf < 0.5:
+                continue
+            x1, y1 = bbox[0]
+            x2, y2 = bbox[2]
+            w, h = x2 - x1, y2 - y1
+            if w * h >= min_area:
+                detected.append((x1, y1, x2, y2))
+
+        gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
+        edges = cv2.Canny(gray, 50, 150)
+        contours, _ = cv2.findContours(
+            edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+        )
+
+        for cnt in contours:
+            x, y, w, h = cv2.boundingRect(cnt)
+            if w * h >= min_area:
+                detected.append((x, y, x + w, y + h))
+
+        for r in detected:
+            cx1, cy1 = self._i2c(r[0], r[1])
+            cx2, cy2 = self._i2c(r[2], r[3])
+            self.rects.append((r[0], r[1], r[2], r[3]))
+            n = len(self.rects)
+            self.count_cb(n)
+
+        n_detected = len(detected)
+        if n_detected == 0:
+            self.status_cb("⚠  No obvious regions detected")
+        else:
+            self.status_cb(
+                f"✓  Detected {n_detected} region{'s' if n_detected > 1 else ''}  •  "
+                "review and press Enter to crop"
+            )
+        self.update()
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 class MainWindow(QMainWindow):
-
     def __init__(self):
         super().__init__()
         self.setWindowTitle("✂  Image Cropper")
@@ -282,12 +354,19 @@ class MainWindow(QMainWindow):
 
         toolbar = QHBoxLayout()
         toolbar.setSpacing(6)
-        toolbar.addWidget(self._btn("📂  Open  (Ctrl+O)",  "#1d4ed8", self.open_file))
+        toolbar.addWidget(self._btn("📂  Open  (Ctrl+O)", "#1d4ed8", self.open_file))
         toolbar.addWidget(self._btn("📋  Paste  (Ctrl+V)", "#1d4ed8", self.paste_image))
+        toolbar.addWidget(
+            self._btn("🔍  Auto Detect  (Ctrl+D)", "#1d4ed8", self.canvas.auto_detect)
+        )
         toolbar.addSpacing(8)
-        toolbar.addWidget(self._btn("✂  Crop  (Enter)",    "#047857", self.canvas.do_crop))
-        toolbar.addWidget(self._btn("↩  Undo  (Ctrl+Z)",   "#6d28d9", self.canvas.undo_last))
-        toolbar.addWidget(self._btn("🗑  Clear  (Esc)",     "#b91c1c", self.canvas.clear_all))
+        toolbar.addWidget(self._btn("✂  Crop  (Enter)", "#047857", self.canvas.do_crop))
+        toolbar.addWidget(
+            self._btn("↩  Undo  (Ctrl+Z)", "#6d28d9", self.canvas.undo_last)
+        )
+        toolbar.addWidget(
+            self._btn("🗑  Clear  (Esc)", "#b91c1c", self.canvas.clear_all)
+        )
         toolbar.addStretch()
         toolbar.addWidget(self.count_lbl)
 
@@ -313,6 +392,9 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+Z"), self).activated.connect(self.canvas.undo_last)
         QShortcut(QKeySequence("Ctrl+V"), self).activated.connect(self.paste_image)
         QShortcut(QKeySequence("Ctrl+O"), self).activated.connect(self.open_file)
+        QShortcut(QKeySequence("Ctrl+D"), self).activated.connect(
+            self.canvas.auto_detect
+        )
 
     def set_status(self, msg: str):
         self.status.showMessage(msg)
@@ -339,7 +421,9 @@ class MainWindow(QMainWindow):
 
     def open_file(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Open Image", "",
+            self,
+            "Open Image",
+            "",
             "Images (*.png *.jpg *.jpeg *.bmp *.webp *.tiff *.gif);;All files (*)",
         )
         if not path:
